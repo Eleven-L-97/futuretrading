@@ -22,7 +22,7 @@ import pandas as pd
 import akdata as akd
 import config as cfg
 from feishu import as_num, as_text, day_to_ms, ms_to_day, now_ms, today as local_today
-from position import journal_rows, realized_gross, replay, today_flows
+from position import is_close_row, journal_rows, realized_gross, replay, today_flows
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def validate_journal(rows, require_open_px=None):
     errs = []
     for r in rows:
         tactic = as_text(r.get(J["tactic"]))
-        if not tactic:
+        if not tactic and not is_close_row(r):
             continue
         name = as_text(r.get(J["name"]))
         day = r["_date"].date()
@@ -57,7 +57,7 @@ def validate_journal(rows, require_open_px=None):
         px_o = as_num(r.get(J["open_px"]), 0) or 0
         qty_c = as_num(r.get(J["close_qty"]), 0) or 0
         px_c = as_num(r.get(J["close_px"]), 0) or 0
-        if tactic in cfg.CLOSE_TACTICS:
+        if is_close_row(r):
             if qty_c <= 0:
                 errs.append(f"{name} {day} 平仓行缺少「平仓数量」")
             if px_c <= 0:
@@ -76,14 +76,20 @@ def run(fs, dry_run=False, today=None):
     day = pd.Timestamp(today or local_today()).normalize()
 
     # 滚动重算：交易日志随时可能补录/修改，只算当天会让「盯市」基于过时的前一日权益，
-    # 与「逐笔」越差越远。这里把最近几天按时间顺序重算一遍。
+    # 与「逐笔」越差越远。默认重算最近 SNAPSHOT_REBUILD_DAYS 天；
+    # 如果更早的快照有未通过校验/空值的，从最早那条开始重算。
     start = day - pd.Timedelta(days=cfg.SNAPSHOT_REBUILD_DAYS)
-    days = {day}
-    for r in journal_rows(fs):
-        if start <= r["_date"] <= day:
-            days.add(r["_date"])
+    scan_from = day - pd.Timedelta(days=cfg.SNAPSHOT_SCAN_DAYS)
+    for r in fs.read("snapshot"):
+        d = _snap_date(r)
+        if d is None or d >= day or d < scan_from:
+            continue
+        bad = (as_text(r.get(S["ok"])) != "是") or (as_num(r.get(S["equity"])) is None)
+        if bad and d < start:
+            start = d
+
     result = None
-    for d in sorted(days):
+    for d in pd.bdate_range(start, day):
         result = _compute(fs, d, dry_run, is_today=(d == day))
 
     # 清掉未来日期的快照（错误补算留下的）
@@ -190,7 +196,7 @@ def _compute(fs, day, dry_run=False, is_today=False):
         total_fee += f_open + f_close
         if r["_date"] == day:
             today_fee += f_open + f_close
-        if as_text(r.get(J["tactic"])) in cfg.CLOSE_TACTICS:
+        if is_close_row(r):
             journal_pnl += as_num(r.get(J["pnl"]), 0) or 0
 
     mult_of = {name: (as_num(m.get(M["multiplier"]), 1) or 1) for name, m in monitors.items()}
@@ -227,7 +233,7 @@ def _compute(fs, day, dry_run=False, is_today=False):
         # 「盈亏数额」已含手续费，只需补扣未平仓头寸的开仓费
         open_fee_open_pos = 0.0
         for r in rows:
-            if as_text(r.get(J["tactic"])) not in cfg.CLOSE_TACTICS:
+            if not is_close_row(r):
                 key = (as_text(r.get(J["name"])), as_text(r.get(J["direction"])))
                 if key in holdings:
                     open_fee_open_pos += as_num(r.get(J["open_fee"]), 0) or 0

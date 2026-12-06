@@ -249,8 +249,8 @@ class TestSnapshot(unittest.TestCase):
         })
         self.assertIsNone(daily_snapshot.run(fs, today=pd.Timestamp("2026-10-22")))
         snaps = fs.read("snapshot")
-        # 滚动重算：10-21 正常算一条，10-22 结算价未出只写占位
-        self.assertEqual(len(snaps), 2)
+        # 滚动重算会补出窗口内的多个交易日；只有结算价未出的那天是占位行
+        self.assertGreaterEqual(len(snaps), 2)
         placeholders = [s for s in snaps if s.get(cfg.SNAP_FIELDS["equity"]) is None]
         self.assertEqual(len(placeholders), 1)
 

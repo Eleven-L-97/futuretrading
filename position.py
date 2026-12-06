@@ -41,6 +41,23 @@ def row_date(row):
     return ms_to_day(ms)
 
 
+def is_close_row(r):
+    """是不是平仓行：只要填了「平仓数量」或「平仓价」就算。
+
+    早期版本用「战术」是否属于 出场/止损出场/止盈出场 来判断，
+    用户如果沿用「趋势中回调」这类战术填平仓价，就会被当成开仓行，
+    导致持仓不删、是否持仓不更新、盈亏不算。
+    """
+    return ((as_num(r.get(F["close_qty"]), 0) or 0) > 0
+            or (as_num(r.get(F["close_px"]), 0) or 0) > 0)
+
+
+def is_open_row(r):
+    """是不是开仓行：填了「开仓数量」或「开仓价」就算。"""
+    return ((as_num(r.get(F["open_qty"]), 0) or 0) > 0
+            or (as_num(r.get(F["open_px"]), 0) or 0) > 0)
+
+
 def journal_rows(fs):
     """读取交易日志并做基础清洗，按日期升序。"""
     logs = fs.read("journal")
@@ -69,12 +86,11 @@ def replay(rows, until=None):
         d = r["_date"]
         if until is not None and d > until:
             break
-        tactic = as_text(r.get(F["tactic"]))
         name = as_text(r.get(F["name"]))
         direction = norm_direction(r.get(F["direction"]))
-        if not tactic or not direction:
+        if not name or not direction:
             continue
-        is_close = tactic in cfg.CLOSE_TACTICS
+        is_close = is_close_row(r)
         key = (name, direction)
         if not is_close:
             qty = as_num(r.get(F["open_qty"]), 0) or 0
@@ -114,15 +130,14 @@ def realized_gross(rows, mult_of):
     open_fee_closed = 0.0
     close_fee = 0.0
     for r in rows:
-        tactic = as_text(r.get(F["tactic"]))
         name = as_text(r.get(F["name"]))
         direction = norm_direction(r.get(F["direction"]))
-        if not tactic or not direction:
+        if not name or not direction:
             continue
         key = (name, direction)
         mult = mult_of.get(name, 1) or 1
         sign = 1 if direction == "多" else -1
-        if tactic in cfg.CLOSE_TACTICS:
+        if is_close_row(r):
             qty = as_num(r.get(F["close_qty"]), 0) or 0
             px = as_num(r.get(F["close_px"]), 0) or 0
             close_fee += as_num(r.get(F["close_fee"]), 0) or 0
@@ -163,13 +178,12 @@ def today_flows(rows, day):
     for r in rows:
         if r["_date"] != day:
             continue
-        tactic = as_text(r.get(F["tactic"]))
         direction = norm_direction(r.get(F["direction"]))
-        if not tactic or not direction:
+        if not direction:
             continue
         key = (as_text(r.get(F["name"])), direction)
         f = flows.setdefault(key, {"add_qty": 0.0, "add_px": 0.0, "close_qty": 0.0, "close_px": 0.0})
-        if tactic in cfg.CLOSE_TACTICS:
+        if is_close_row(r):
             q = as_num(r.get(F["close_qty"]), 0) or 0
             p = as_num(r.get(F["close_px"]), 0) or 0
             f["close_qty"] += q
@@ -202,13 +216,12 @@ def compute_journal_pnl(rows, mult_of):
     out = {}
     warns = []
     for r in rows:
-        tactic = as_text(r.get(F["tactic"]))
         name = as_text(r.get(F["name"]))
         direction = norm_direction(r.get(F["direction"]))
-        if not tactic or not name or not direction:
+        if not name or not direction:
             continue
         key = (name, direction)
-        if tactic in cfg.CLOSE_TACTICS:
+        if is_close_row(r):
             qty = as_num(r.get(F["close_qty"]), 0) or 0
             px = as_num(r.get(F["close_px"]), 0) or 0
             fee_close = as_num(r.get(F["close_fee"]), 0) or 0
@@ -281,7 +294,7 @@ def sync(fs, dry_run=False, pending=False):
     journal_clears = [
         {"record_id": r["_id"], "fields": {F["pnl"]: None}}
         for r in rows
-        if as_text(r.get(F["tactic"])) not in cfg.CLOSE_TACTICS
+        if not is_close_row(r)
         and r.get(F["pnl"]) not in (None, "")
     ]
     logger.info(f"交易日志盈亏：计算 {len(journal_updates)} 条平仓行，清空 {len(journal_clears)} 条开仓行")

@@ -225,10 +225,14 @@ class Feishu:
 
     # ------------------------------------------------------------------ 读
     def list_records(self, table_id, page_size=500, field_names=None):
-        """读取整张表（自动翻页），返回原始 items。"""
+        """读取整张表（自动翻页），返回原始 items。
+
+        防御：飞书偶发「has_more 一直为 true 且 page_token 不变」，会无限循环。
+        """
         items = []
         page_token = None
-        while True:
+        seen = set()
+        for _ in range(200):
             body = {"page_size": page_size}
             if field_names:
                 body["field_names"] = list(field_names)
@@ -243,8 +247,9 @@ class Feishu:
             if not data.get("has_more"):
                 break
             page_token = data.get("page_token")
-            if not page_token:
+            if not page_token or page_token in seen:
                 break
+            seen.add(page_token)
         return items
 
     def read_table(self, table_id, page_size=500, field_names=None):
