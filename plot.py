@@ -92,6 +92,31 @@ def build_figure(df, name, start=None, end=None):
     )
     fig.add_hline(y=0, line_width=0.5, line_dash="dot", line_color="#cccccc", secondary_y=True)
 
+    # ---- 换月标记：竖虚线 + 标注 ----
+    try:
+        rolls = history.load_rolls().get(name, [])
+    except Exception:
+        rolls = []
+    for roll in rolls:
+        try:
+            ts = pd.Timestamp(roll["date"])
+        except Exception:
+            continue
+        if ts < d["时间"].min() - pd.Timedelta(days=1) or ts > d["时间"].max():
+            continue
+        idx = d.index[d["时间"] >= ts]
+        if not len(idx):
+            continue
+        fig.add_shape(
+            type="line", x0=x[idx[0]], x1=x[idx[0]], y0=0, y1=1, yref="paper",
+            line=dict(color="#e67e22", width=1, dash="dash"),
+        )
+        fig.add_annotation(
+            x=x[idx[0]], y=1, yref="paper", yanchor="bottom", xanchor="left",
+            text=f"换月 {roll.get('from', '')}→{roll.get('to', '')}",
+            showarrow=False, font=dict(size=10, color="#d35400"),
+        )
+
     # ---- 时间范围按钮：与交易日/周对齐 ----
     td = d["td"]
     last_td = td.iloc[-1]

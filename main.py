@@ -32,7 +32,7 @@ import config as cfg
 import history as history_mod
 import indicators as ind
 import scoring as sc
-from feishu import Feishu, FeishuError, as_ms, as_num, as_text, ms_to_day, now_ms, today as local_today
+from feishu import Feishu, FeishuError, as_ms, as_num, as_text, ms_to_day, ms_to_str, now_ms, today as local_today
 from position import sync as sync_positions
 import daily_snapshot
 import performance
