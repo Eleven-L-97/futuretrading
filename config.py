@@ -137,6 +137,7 @@ MONITOR_FIELDS = {
 HIST_FIELDS = {
     "time": "记录时间", "name": "期货品种", "contract": "合约名称",
     "score": "趋势评分", "power": "动力系统", "price": "当前价格",
+    "note": "备注",
 }
 JOURNAL_FIELDS = {
     "date": "日期", "weekday": "周几", "name": "期货品种",

@@ -30,6 +30,7 @@ SINA_MARKET_URL = ("https://vip.stock.finance.sina.com.cn/quotes_service/api/jso
 _DAILY_CACHE = {}   # code -> (ts, DataFrame)
 _QUOTE_CACHE = {}   # code -> (ts, dict)
 _ADJ_CACHE = {}     # name -> DataFrame（东财前复权主连，进程内复用）
+_CONTRACT_CACHE = {}  # contract -> (ts, DataFrame)  当前主力合约自身日线
 _CACHE_TTL = 90     # 秒
 
 
@@ -167,6 +168,52 @@ def get_daily(code, bars=None, tries=3):
     if len(df) > bars:
         df = df.tail(bars).reset_index(drop=True)
     _DAILY_CACHE[code] = (time.time(), df)
+    return df
+
+
+def get_contract_daily(contract, bars=None, tries=3):
+    """当前主力合约**自身**的日线（新浪单合约，不拼接、不复权）。
+
+    评分专用：用当前主力合约自己的历史算周K与指标，换月后直接切到新合约，
+    不把两个合约拼成一条序列，彻底避免换月造成的指标扭曲。
+    取不到返回 None。
+    """
+    if not contract:
+        return None
+    cached = _cached(_CONTRACT_CACHE, contract)
+    if cached is not None:
+        return cached
+    bars = bars or cfg.DAILY_BARS
+
+    import akshare as ak
+    df = None
+    for i in range(tries):
+        try:
+            raw = ak.futures_zh_daily_sina(symbol=contract)
+            if raw is None or raw.empty:
+                raise ValueError("返回空数据")
+            df = raw.rename(columns={
+                "date": "date", "open": "open", "high": "high", "low": "low",
+                "close": "close", "volume": "volume", "hold": "oi",
+            })
+            keep = [c for c in ("date", "open", "high", "low", "close", "volume", "oi") if c in df.columns]
+            df = df[keep].copy()
+            df["date"] = pd.to_datetime(df["date"])
+            for c in ("open", "high", "low", "close", "volume", "oi"):
+                if c in df.columns:
+                    df[c] = pd.to_numeric(df[c], errors="coerce")
+            df = (df.dropna(subset=["close"]).sort_values("date")
+                    .drop_duplicates("date").reset_index(drop=True))
+            break
+        except Exception as e:
+            logger.warning(f"{contract} 合约日线第{i + 1}次获取失败: {e}")
+            df = None
+            time.sleep(2 + i)
+    if df is None or df.empty:
+        return None
+    if len(df) > bars:
+        df = df.tail(bars).reset_index(drop=True)
+    _CONTRACT_CACHE[contract] = (time.time(), df)
     return df
 
 

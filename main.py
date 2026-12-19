@@ -135,14 +135,15 @@ def realtime(fs, dry_run=False, limit=None, force_history=False):
 
     def fetch(row):
         code = as_text(row.get(M["code"]))
-        name = as_text(row.get(M["name"]))
         if not code:
             return row, None, None
-        # 评分用东财前复权主连（与同花顺一致），取不到再回退新浪连续
-        daily = akd.get_daily_adj(name, code)
+        quote = akd.get_quote(code)
+        contract = (quote or {}).get("contract") or as_text(row.get(M["contract"]))
+        # 评分用「当前主力合约自身」的日线：换月直接切换，不拼接、不复权
+        daily = akd.get_contract_daily(contract) if contract else None
         if daily is None:
-            daily = akd.get_daily(code)
-        return row, akd.get_quote(code), daily
+            daily = akd.get_daily(code)      # 兜底：新浪主连
+        return row, quote, daily
 
     # 行情源（新浪）偶尔很慢，给整批抓取设一个硬超时：拿到多少算多少，绝不拖到任务超时
     pool = ThreadPoolExecutor(max_workers=8)
@@ -214,8 +215,10 @@ def realtime(fs, dry_run=False, limit=None, force_history=False):
                 if tname is None:
                     logger.warning(f"{name} 不在任何历史表品种清单内，跳过历史追加")
                 else:
+                    day_str = ms_to_str(ts_now)[:10]
                     buckets[tname].append(history_mod.make_record(
-                        name, quote.get("contract"), quote["price"], score_val, color, ts_now))
+                        name, quote.get("contract"), quote["price"], score_val, color, ts_now,
+                        note=history_mod.roll_note(name, day_str)))
         ok += 1
 
     n_hist = sum(len(v) for v in buckets.values())
@@ -268,7 +271,9 @@ def check(fs, code=None, limit=3):
     for r in rows:
         name = as_text(r.get(M["name"]))
         cd = as_text(r.get(M["code"]))
-        daily = akd.get_daily_adj(name, cd)
+        q = akd.get_quote(cd)
+        contract = (q or {}).get("contract") or as_text(r.get(M["contract"]))
+        daily = akd.get_contract_daily(contract) if contract else None
         if daily is None:
             daily = akd.get_daily(cd)
         if daily is None:

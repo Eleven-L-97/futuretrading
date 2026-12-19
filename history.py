@@ -7,6 +7,7 @@
 - 飞书里只保留「当周」数据，新的一周第一次运行时会清掉上周记录
 """
 import csv
+import json
 import logging
 import os
 from datetime import datetime
@@ -19,7 +20,27 @@ from feishu import as_text, day_to_ms, ms_to_str, now_ms
 logger = logging.getLogger(__name__)
 
 H = cfg.HIST_FIELDS
-CSV_HEADER = ["时间", "品种", "合约", "价格", "趋势评分", "动力系统"]
+CSV_HEADER = ["时间", "品种", "合约", "价格", "趋势评分", "动力系统", "备注"]
+ROLL_FILE = os.path.join(cfg.DATA_DIR, "rolls.json")
+
+
+def load_rolls():
+    """读 data/rolls.json：{品种: [{"date": "YYYY-MM-DD", "from": "...", "to": "..."}]}"""
+    if not os.path.exists(ROLL_FILE):
+        return {}
+    try:
+        with open(ROLL_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def roll_note(name, day_str):
+    """某品种在某天是否换月，是则返回备注文字。"""
+    for r in load_rolls().get(name, []):
+        if r.get("date") == day_str:
+            return f"换月：{r.get('from')}→{r.get('to')}（{r['date']}）"
+    return ""
 
 
 def table_for(name):
@@ -62,7 +83,7 @@ def append_csv(records):
                 w.writerow(CSV_HEADER)
             for r in recs:
                 w.writerow([r["time_str"], r["name"], r["contract"],
-                            r["price"], r["score"], r["power"]])
+                            r["price"], r["score"], r["power"], r.get("note", "")])
         logger.info(f"CSV 追加 {len(recs)} 条 -> {path}")
 
 
@@ -74,10 +95,11 @@ def to_feishu_row(rec):
         H["score"]: rec["score"],
         H["power"]: rec["power"],
         H["price"]: rec["price"],
+        H["note"]: rec.get("note", ""),
     }
 
 
-def make_record(name, contract, price, score, power, time_ms):
+def make_record(name, contract, price, score, power, time_ms, note=""):
     return {
         "time_ms": int(time_ms),
         "time_str": ms_to_str(time_ms),
@@ -86,6 +108,7 @@ def make_record(name, contract, price, score, power, time_ms):
         "price": float(price),
         "score": int(score),
         "power": power,
+        "note": note or "",
     }
 
 
@@ -191,5 +214,9 @@ def read_csv_all(data_dir=None):
         return pd.DataFrame(columns=CSV_HEADER)
     df = pd.concat(frames, ignore_index=True)
     df["时间"] = pd.to_datetime(df["时间"], errors="coerce")
+    if "备注" not in df.columns:
+        df["备注"] = ""
+    else:
+        df["备注"] = df["备注"].fillna("")
     df = df.dropna(subset=["时间"]).sort_values("时间").reset_index(drop=True)
     return df
