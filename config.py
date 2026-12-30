@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """全局配置：凭证、常量、表 ID、字段名、品种映射。
 
 凭证读取顺序：环境变量 > 同目录 .env 文件 > 空。
@@ -53,7 +53,7 @@ FETCH_TIMEOUT = 90
 # 每日快照滚动重算天数：交易日志改过后，把最近几天按顺序重算，保证盯市链一致
 SNAPSHOT_REBUILD_DAYS = 7
 # 往前扫描多少天内「校验不通过/空值」的快照，并从最早那条开始重算
-SNAPSHOT_SCAN_DAYS = 60
+SNAPSHOT_SCAN_DAYS = 90
 # DMI：同花顺公式 DMP/DMM/TR 用 N 周期求和，ADX = MA(DX, M)
 DMI_N = 8
 DMI_M = 3

@@ -75,18 +75,20 @@ def validate_journal(rows, require_open_px=None):
 def run(fs, dry_run=False, today=None):
     day = pd.Timestamp(today or local_today()).normalize()
 
-    # 滚动重算：交易日志随时可能补录/修改，只算当天会让「盯市」基于过时的前一日权益，
-    # 与「逐笔」越差越远。默认重算最近 SNAPSHOT_REBUILD_DAYS 天；
-    # 如果更早的快照有未通过校验/空值的，从最早那条开始重算。
-    start = day - pd.Timedelta(days=cfg.SNAPSHOT_REBUILD_DAYS)
+    # 交易日志随时可能被补录/修改（哪怕改的是两周前的记录），只算当天会让「盯市」
+    # 基于过时的前一日权益，与「逐笔」越差越远。
+    # 现在每次把窗口内最早一条快照/交易记录之后的全部交易日按顺序重算，
+    # 保证整条权益链都跟最新日志一致。
     scan_from = day - pd.Timedelta(days=cfg.SNAPSHOT_SCAN_DAYS)
+    candidates = []
     for r in fs.read("snapshot"):
         d = _snap_date(r)
-        if d is None or d >= day or d < scan_from:
-            continue
-        bad = (as_text(r.get(S["ok"])) != "是") or (as_num(r.get(S["equity"])) is None)
-        if bad and d < start:
-            start = d
+        if d is not None and d < day and d >= scan_from:
+            candidates.append(d)
+    for r in journal_rows(fs):
+        if scan_from <= r["_date"] <= day:
+            candidates.append(r["_date"])
+    start = min(candidates) if candidates else day - pd.Timedelta(days=cfg.SNAPSHOT_REBUILD_DAYS)
 
     result = None
     for d in pd.bdate_range(start, day):
